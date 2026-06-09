@@ -1,0 +1,6 @@
+pandas
+langchain-core
+langchain-openai
+tqdm
+matplotlib
+scikit-learn
