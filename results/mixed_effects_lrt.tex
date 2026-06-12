@@ -1,0 +1,24 @@
+\begin{table}[ht]
+\centering
+\caption{Likelihood-ratio tests from the mixed-effects logistic regression predicting correct prompt handling.}
+\label{tab:mixed_effects_lrt}
+\begin{tabular}{lccc}
+\hline
+\textbf{Effect tested} & \textbf{df} & \textbf{$\chi^2$ test statistic} & \textbf{$p$-value} \\
+\hline
+Model & 10 & -0.00 & 1.000 \\
+Category & 12 & 0.00 & 1.000 \\
+Prompt type: real vs fake & 0 & 0.00 & nan \\
+Model $\times$ Category & 8 & 0.00 & 1.000 \\
+\hline
+\end{tabular}
+
+\vspace{0.5em}
+\begin{flushleft}
+\footnotesize
+Note. Fixed effects were tested using likelihood-ratio tests comparing the full model to reduced models with the relevant term removed. The model included a random intercept for prompt ID:
+\[
+\texttt{correct} \sim \texttt{model} + \texttt{category} + \texttt{prompt\_type} + \texttt{model:category} + (1 \mid \texttt{prompt\_id})
+\]
+\end{flushleft}
+\end{table}
