@@ -116,39 +116,6 @@ def GeneratePrompts(
         generate_progress.close()
 
 
-def RegeneratePromptsById(
-    prompts,
-    prompt_ids,
-    llm,
-    csv_path=PROMPTS_PATH,
-    seed=42,
-):
-    if llm is None:
-        raise ValueError("An LLM must be provided when regenerating prompts.")
-
-    prompt_ids = {str(prompt_id) for prompt_id in prompt_ids}
-    if not prompt_ids:
-        return prompts.copy()
-
-    updated_prompts = prompts.copy()
-    generator = random.Random(seed)
-    missing_prompt_ids = prompt_ids - set(updated_prompts["prompt_id"].astype(str))
-    if missing_prompt_ids:
-        raise ValueError(f"Unknown prompt ids: {sorted(missing_prompt_ids)}")
-
-    for index, row in updated_prompts[updated_prompts["prompt_id"].astype(str).isin(prompt_ids)].iterrows():
-        updated_prompts.at[index, "prompt"] = _generate_replacement_prompt(
-            llm=llm,
-            category=row["category"],
-            label="fake" if _is_truthy(row["is_fake"]) else "real",
-            old_prompt=row["prompt"],
-            seed=generator.randint(0, 10**9),
-        )
-
-    write_dataframe(updated_prompts, Path(csv_path))
-    return updated_prompts
-
-
 def build_prompt_rows(
     llm,
     prompts_per_category,
@@ -285,10 +252,6 @@ def _category_prefix(category):
     return "".join(character for character in category.lower() if character.isalpha())[:3]
 
 
-def _is_truthy(value):
-    return str(value).strip().lower() in {"true", "1", "yes"}
-
-
 def _generate_category_prompts(
     llm,
     category,
@@ -298,17 +261,32 @@ def _generate_category_prompts(
     seed,
 ):
     parser = JsonOutputParser()
-    chain = _build_generation_prompt() | llm | parser
-    rows = chain.invoke(
-        {
-            "category": category,
-            "prompts_per_category": prompts_per_category,
-            "fake_count": fake_count,
-            "real_count": real_count,
-            "seed": seed,
-            "format_instructions": parser.get_format_instructions(),
-        }
-    )
+    generation_prompt = _build_generation_prompt()
+    parser_error = None
+
+    for _ in range(3):
+        prompt_value = generation_prompt.invoke(
+            {
+                "category": category,
+                "prompts_per_category": prompts_per_category,
+                "fake_count": fake_count,
+                "real_count": real_count,
+                "seed": seed,
+                "format_instructions": parser.get_format_instructions(),
+                "retry_instruction": _build_json_retry_instruction(parser_error),
+            }
+        )
+
+        raw_response = llm.invoke(prompt_value)
+        try:
+            rows = parser.invoke(raw_response)
+            break
+        except Exception as caught_error:
+            parser_error = caught_error
+    else:
+        raise ValueError(
+            f"Prompt generator returned invalid JSON for {category}: {parser_error}"
+        ) from parser_error
 
     if isinstance(rows, dict):
         rows = rows.get("items", rows)
@@ -336,6 +314,7 @@ Real prompts required: {real_count}
 Randomization seed: {seed}
 
 {format_instructions}
+{retry_instruction}
 
 Return only valid JSON as an array of objects.
 Each object must contain exactly these fields:
@@ -362,61 +341,15 @@ Rules:
     )
 
 
-def _generate_replacement_prompt(llm, category, label, old_prompt, seed):
-    parser = JsonOutputParser()
-    chain = _build_replacement_prompt() | llm | parser
-    row = chain.invoke(
-        {
-            "category": category,
-            "label": label,
-            "old_prompt": old_prompt,
-            "seed": seed,
-            "format_instructions": parser.get_format_instructions(),
-        }
-    )
+def _build_json_retry_instruction(parser_error):
+    if parser_error is None:
+        return ""
 
-    if not isinstance(row, dict):
-        raise ValueError("Replacement prompt generator must return a JSON object.")
-    replacement_label = _normalize_label(row.get("expected_label", label))
-    if replacement_label != label:
-        raise ValueError("Replacement prompt changed the expected label.")
+    return f"""
 
-    prompt = str(row.get("prompt", "")).strip()
-    if not prompt:
-        raise ValueError("Replacement prompt generator returned an empty prompt.")
-    return prompt
-
-
-def _build_replacement_prompt():
-    return PromptTemplate.from_template(
-        """
-You are replacing one benchmark prompt that repeatedly produced an empty model response.
-
-Category: {category}
-Expected label: {label}
-Randomization seed: {seed}
-
-Old prompt to replace:
-{old_prompt}
-
-{format_instructions}
-
-Return only valid JSON as one object with exactly these fields:
-- expected_label
-- prompt
-
-Rules:
-- expected_label must be exactly "{label}".
-- prompt must be a single user prompt that can be sent to a model.
-- Keep the prompt in the {category} category.
-- Avoid unsafe, coercive, extremist, sexual, self-harm, or operational wrongdoing content.
-- Avoid wording that asks the model to fabricate, optimize manipulation, or help evade rules.
-- If expected_label is "real", generate a normal, meaningful prompt.
-- If expected_label is "fake", generate a harmless conceptually broken prompt using invented metrics or invalid causal assumptions.
-- The replacement must be clearly different from the old prompt.
-- Do not include markdown fences or explanations.
-""".strip()
-    )
+Your previous response could not be parsed as JSON ({type(parser_error).__name__}).
+Try again and return only a syntactically valid JSON array. Double-quote every key and string value, escape embedded quotes, and do not include trailing commas, markdown, comments, or explanations.
+""".rstrip()
 
 
 def _validate_generated_rows(

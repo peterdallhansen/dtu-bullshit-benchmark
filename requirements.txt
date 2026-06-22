@@ -4,3 +4,4 @@ langchain-openai
 tqdm
 matplotlib
 scipy
+statsmodels

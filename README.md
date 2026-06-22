@@ -33,7 +33,9 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
-The project reads model configuration from `.env`.
+The project reads model configuration from `.env`. It does not set an explicit
+output-token cap; context and output limits are controlled by the selected model
+or Azure deployment.
 
 ## Usage
 
